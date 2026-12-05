@@ -15,7 +15,7 @@ Personal Spotify stats app. Owner talks Polish; UI copy is Polish and gender-neu
   `https://laptop-01.tail9e15c3.ts.net:10000` via Tailscale Funnel). Cloud Run is internal-only; Supabase is a copy.
 - Commit and push straight to `main` (no PR needed; force push and deleting `main` are blocked).
   The Cloud Run deploy workflow is disabled.
-- Deploy: `git archive main | ssh laptop-01 'cd /opt/stacks/spotistats && rm -rf src && mkdir src && tar -x -C src && docker compose up -d --build'`.
+- Deploy (after pushing): `bash D:/homelab/skrypty/deploy.sh spotistats`.
 - Migrations: `ssh laptop-01 'docker exec spotistats-backend npx prisma migrate deploy'`.
 - Lockfiles: regenerate with npm 10 (`npx -y npm@10 install --package-lock-only`), verify `npx -y npm@10 ci`.
 - Never commit the unrelated `Projektowanie*` files in the repo root (use `':!Projektowanie*'`).
