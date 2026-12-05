@@ -11,13 +11,13 @@ Personal Spotify stats app. Owner talks Polish; UI copy is Polish and gender-neu
 
 ## How to ship
 
-- Never push to `main`; branch → PR → merge. Merge to `main` deploys both services via GitHub Actions (~3 min).
-  Watch with `gh run watch <id> --exit-status`.
-- PR gate is only Snyk. "Security Scan" is red on `main` since 2026-06 (old vite/react-router) and does not block.
-- Migrations do not run on deploy: `npx prisma migrate deploy` in `backend/` with `DATABASE_URL`/`DIRECT_URL` from
-  Secret Manager. Check each production step's exit code separately.
+- Runs on the home server since 2026-12-05: laptop-01 `/opt/stacks/spotistats` (local Postgres 17, public at
+  `https://laptop-01.tail9e15c3.ts.net:10000` via Tailscale Funnel). Cloud Run is internal-only; Supabase is a copy.
+- Commit and push straight to `main` (no PR needed; force push and deleting `main` are blocked).
+  The Cloud Run deploy workflow is disabled.
+- Deploy: `git archive main | ssh laptop-01 'cd /opt/stacks/spotistats && rm -rf src && mkdir src && tar -x -C src && docker compose up -d --build'`.
+- Migrations: `ssh laptop-01 'docker exec spotistats-backend npx prisma migrate deploy'`.
 - Lockfiles: regenerate with npm 10 (`npx -y npm@10 install --package-lock-only`), verify `npx -y npm@10 ci`.
-- gcloud: always `--project spotistats-prod-482419`, region `europe-central2`.
 - Never commit the unrelated `Projektowanie*` files in the repo root (use `':!Projektowanie*'`).
 
 ## Checks
