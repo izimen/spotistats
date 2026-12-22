@@ -22,7 +22,7 @@ Personal Spotify stats app. Owner talks Polish; UI copy is Polish and gender-neu
 
 ## Checks
 
-- Backend: `cd backend && npm test` (105). Frontend: `cd frontend && npx vitest run` (33), `npx tsc --noEmit -p tsconfig.app.json`, `npm run build`.
+- Backend: `cd backend && npm test` (139). Frontend: `cd frontend && npx vitest run` (38), `npx tsc --noEmit -p tsconfig.app.json`, `npm run build`.
 - UI without backend: `VITE_PREVIEW_MODE=true npx vite --port 5199` in `frontend/` (mock data).
 - Screenshots: Playwright via `playwright-core` with the local Chromium (`%LOCALAPPDATA%/ms-playwright/chromium-*/chrome-win64/chrome.exe`).
   In Git Bash set `MSYS_NO_PATHCONV=1` when passing URL paths like `/`.
