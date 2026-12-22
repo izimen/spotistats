@@ -62,3 +62,25 @@ it('a __proto__ key does not pollute Object.prototype', async () => {
 it('parsePlayedAt refuses non-dates', () => {
     for (const v of [null, 5, {}, '', '9999-01-01T00:00:00Z']) expect(_internal.parsePlayedAt(v)).toBeNull();
 });
+
+describe('through the HTTP routes', () => {
+    const request = require('supertest');
+    const jwt = require('jsonwebtoken');
+    const app = require('../src/app');
+    const auth = () => `Bearer ${jwt.sign({ userId: 'u1', tokenVersion: 0 }, process.env.JWT_SECRET)}`;
+
+    beforeEach(() => {
+        mockPrisma.user = { findUnique: jest.fn(async () => ({ id: 'u1', spotifyId: 's1', refreshToken: 'x', tokenVersion: 0 })) };
+        mockPrisma.import.create = jest.fn(async () => ({ id: 'i1' }));
+    });
+
+    it.each([
+        ['file', (r) => r.post('/api/v1/import/file').set('Authorization', auth())
+            .attach('file', Buffer.from(JSON.stringify([play()])), { filename: 'a.json', contentType: 'application/json' })],
+        ['JSON body', (r) => r.post('/api/v1/import/upload').set('Authorization', auth()).send({ files: [play()] })],
+    ])('%s upload stores the plays', async (_name, send) => {
+        const res = await send(request(app));
+        expect(res.status).toBeLessThan(300);
+        expect(rows()).toEqual([expect.objectContaining({ userId: 'u1', trackName: 'T', artistName: 'A' })]);
+    });
+});
