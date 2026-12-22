@@ -1,5 +1,5 @@
 # Build stage
-FROM node:22-alpine AS builder
+FROM node:22.24.0-alpine3.24 AS builder
 
 # Install OpenSSL for Prisma compatibility
 RUN apk add --no-cache openssl
@@ -17,7 +17,7 @@ RUN npm ci --only=production
 RUN npx prisma generate
 
 # Production stage
-FROM node:22-alpine
+FROM node:22.24.0-alpine3.24
 
 # Install OpenSSL for Prisma compatibility
 RUN apk add --no-cache openssl
