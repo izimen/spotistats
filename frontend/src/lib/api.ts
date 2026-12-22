@@ -186,6 +186,7 @@ api.interceptors.response.use(
                 // Wait for refresh to complete
                 return new Promise((resolve) => {
                     subscribeToRefresh((newToken: string) => {
+                        originalRequest._retry = true;
                         originalRequest.headers.Authorization = `Bearer ${newToken}`;
                         resolve(api(originalRequest));
                     });
@@ -199,13 +200,14 @@ api.interceptors.response.use(
                 // Try to refresh the token
                 const response = await api.post('/auth/refresh');
 
-                // If backend returns new token in response
+                // No token in the response means the current one is still valid
                 if (response.data?.token) {
                     localStorage.setItem(TOKEN_KEY, response.data.token);
-                    onRefreshed(response.data.token);
                 }
 
                 isRefreshing = false;
+                // Always wake the queued requests, otherwise they would hang forever
+                onRefreshed(localStorage.getItem(TOKEN_KEY) || '');
 
                 // Retry original request
                 return api(originalRequest);
@@ -240,19 +242,17 @@ export const authAPI = {
     getLoginUrl: () => api.get('/auth/login'),
     getUser: () => api.get('/auth/me'),
     refresh: () => api.post('/auth/refresh'),
-    logout: () => {
-        localStorage.removeItem(TOKEN_KEY);
-        return api.post('/auth/logout');
-    },
+    // The token is removed after the call: it authenticates it
+    logout: () => api.post('/auth/logout').finally(() => localStorage.removeItem(TOKEN_KEY)),
     /** Delete the account and all stored listening history */
-    deleteAccount: () => {
+    deleteAccount: async () => {
+        await api.delete('/auth/me');
         localStorage.removeItem(TOKEN_KEY);
-        return api.delete('/auth/me');
     },
     /** Stop hourly history collection and forget the Spotify grant (also logs out) */
-    disconnect: () => {
+    disconnect: async () => {
+        await api.post('/auth/disconnect');
         localStorage.removeItem(TOKEN_KEY);
-        return api.post('/auth/disconnect');
     }
 };
 

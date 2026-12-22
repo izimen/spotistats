@@ -49,10 +49,11 @@ const Account = () => {
         setBusy("disconnect");
         try {
             await authAPI.disconnect();
+            navigate("/login");
         } catch {
-            /* logged out locally anyway */
+            toast.error("Nie udało się zatrzymać zbierania. Spróbuj ponownie.");
+            setBusy(null);
         }
-        navigate("/login");
     };
 
     const deleteAccount = async () => {
