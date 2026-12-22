@@ -490,7 +490,7 @@ async function collectForAllActiveUsers() {
             results.failed++;
             const quota = tokenService.isQuotaOrRateLimit(error);
             const revoked = error.code === 'REFRESH_TOKEN_REVOKED' || error.code === 'NO_REFRESH_TOKEN';
-            const reason = quota ? 'rate_limited' : revoked ? 'token_revoked' : error.message;
+            const reason = quota ? 'rate_limited' : revoked ? 'token_revoked' : spotifyService.describeError(error);
 
             console.error(JSON.stringify({
                 severity: 'ERROR',
@@ -529,8 +529,9 @@ async function collectForAllActiveUsers() {
 
     const duration = Date.now() - startTime;
 
-    // High failure rate warning (>20% failed)
-    if (users.length > 0 && results.failed > users.length * 0.2) {
+    // High failure rate (>20%, at least 2 users). One failed user is already logged above; with
+    // a handful of users the percentage alone turned every single hiccup into an alert.
+    if (results.failed >= 2 && results.failed > users.length * 0.2) {
         console.error(JSON.stringify({
             severity: 'ERROR',
             message: 'HIGH FAILURE RATE',

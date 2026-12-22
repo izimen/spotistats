@@ -26,6 +26,10 @@ const app = express();
 // 'true' trusts ALL X-Forwarded-For entries, allowing IP spoofing via nested proxies
 app.set('trust proxy', 1);
 
+// Path checks in front of the app (nginx blocks /api/v1/cron/) and in the CSRF middleware are
+// case-sensitive, so routing must be too: /api/v1/CRON/... used to slip past the nginx block.
+app.set('case sensitive routing', true);
+
 // ===================
 // Security Middleware
 // ===================

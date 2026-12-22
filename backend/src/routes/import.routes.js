@@ -7,6 +7,7 @@ const multer = require('multer');
 const router = express.Router();
 const { protect } = require('../middleware/protect');
 const { importLimiter, apiLimiter } = require('../middleware/rateLimiter');
+const { AppError } = require('../middleware/errorHandler');
 const { jsonSizeLimit } = require('../utils/validation');
 const importController = require('../controllers/importController');
 const { auditMiddleware, AUDIT_EVENTS } = require('../services/auditService');
@@ -15,13 +16,15 @@ const { auditMiddleware, AUDIT_EVENTS } = require('../services/auditService');
 const upload = multer({
     storage: multer.memoryStorage(),
     limits: {
+        files: 1,
+        fields: 5,
         fileSize: 50 * 1024 * 1024 // SEC-009: Reduced from 200MB to 50MB (Cloud Run has 512MB RAM)
     },
     fileFilter: (req, file, cb) => {
         if (file.mimetype === 'application/json' || file.originalname.endsWith('.json')) {
             cb(null, true);
         } else {
-            cb(new Error('Only JSON files are allowed'), false);
+            cb(new AppError('Only JSON files are allowed', 400, 'InvalidFile'), false);
         }
     }
 });

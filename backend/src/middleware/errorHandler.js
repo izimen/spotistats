@@ -63,6 +63,13 @@ function errorHandler(err, req, res, next) {
         isOperational = true;
     }
 
+    // Upload rejected by multer (too large, unexpected field, ...) - a client error
+    if (err.name === 'MulterError') {
+        statusCode = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+        errorCode = err.code === 'LIMIT_FILE_SIZE' ? 'FileTooLarge' : 'InvalidUpload';
+        isOperational = true;
+    }
+
     if (isDatabaseUnavailableError(err)) {
         statusCode = 503;
         errorCode = 'DatabaseUnavailable';

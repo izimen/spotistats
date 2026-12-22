@@ -59,6 +59,14 @@ async function protect(req, res, next) {
             });
         }
 
+        // Signed with the same secret but not a session (e.g. an OAuth state JWT)
+        if (typeof decoded.userId !== 'string') {
+            return res.status(401).json({
+                error: 'InvalidToken',
+                message: 'Invalid authentication token'
+            });
+        }
+
         // SEC-016: Select only needed fields - don't leak refreshToken to req.user
         const user = await prisma.user.findUnique({
             where: { id: decoded.userId },

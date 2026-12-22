@@ -55,7 +55,7 @@ function validateStreamingHistory(data) {
         const result = streamingHistoryFileSchema.safeParse(data);
 
         if (!result.success) {
-            const firstError = result.error.errors[0];
+            const firstError = result.error.issues[0];
             return {
                 success: false,
                 error: `Validation error at ${firstError.path.join('.')}: ${firstError.message}`
@@ -81,7 +81,7 @@ function validateImportRequest(body) {
         const result = importRequestSchema.safeParse(body);
 
         if (!result.success) {
-            const firstError = result.error.errors[0];
+            const firstError = result.error.issues[0];
             return {
                 success: false,
                 error: `Validation error: ${firstError.message}`

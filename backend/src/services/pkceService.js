@@ -38,43 +38,50 @@ function base64URLEncode(buffer) {
         .replace(/=/g, '');
 }
 
+const STATE_TTL_SECONDS = 10 * 60;
+
 /**
- * Create a signed state parameter containing the code verifier
- * This makes PKCE stateless - no server-side session storage needed
- * @returns {{ state: string, codeChallenge: string }}
+ * Create the PKCE pair and a signed state parameter.
+ * The state carries only the challenge (public anyway); the caller keeps the verifier in an
+ * httpOnly cookie. Stateless on the server, and bound to the browser that started the login.
+ * @returns {{ state: string, codeChallenge: string, codeVerifier: string }}
  */
 function createPKCEState() {
     const codeVerifier = generateCodeVerifier();
     const codeChallenge = generateCodeChallenge(codeVerifier);
 
-    // Sign the verifier in a JWT for stateless verification
     const state = jwt.sign(
-        { verifier: codeVerifier },
+        { challenge: codeChallenge },
         env.jwt.secret,
-        { expiresIn: '10m' } // State valid for 10 minutes
+        { expiresIn: STATE_TTL_SECONDS }
     );
 
     return {
         state,
-        codeChallenge
+        codeChallenge,
+        codeVerifier
     };
 }
 
 /**
- * Extract and verify the code verifier from the signed state
+ * Verify the signed state and that it belongs to the verifier from this browser's cookie
  * @param {string} state - The signed state JWT
- * @returns {string} - The code verifier
- * @throws {Error} - If state is invalid or expired
+ * @param {string} codeVerifier - Verifier from the httpOnly cookie
+ * @throws {Error} - If state is invalid, expired or was issued to another browser
  */
-function extractVerifierFromState(state) {
+function verifyState(state, codeVerifier) {
+    let decoded;
     try {
-        const decoded = jwt.verify(state, env.jwt.secret, { algorithms: ['HS256'] });
-        return decoded.verifier;
+        decoded = jwt.verify(state, env.jwt.secret, { algorithms: ['HS256'] });
     } catch (error) {
         if (error.name === 'TokenExpiredError') {
             throw new Error('OAuth state has expired. Please try logging in again.');
         }
         throw new Error('Invalid OAuth state. Please try logging in again.');
+    }
+    if (typeof codeVerifier !== 'string' || !decoded.challenge ||
+        generateCodeChallenge(codeVerifier) !== decoded.challenge) {
+        throw new Error('OAuth state does not belong to this browser. Please try logging in again.');
     }
 }
 
@@ -83,5 +90,6 @@ module.exports = {
     generateCodeChallenge,
     base64URLEncode,
     createPKCEState,
-    extractVerifierFromState
+    verifyState,
+    STATE_TTL_SECONDS
 };

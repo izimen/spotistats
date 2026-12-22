@@ -8,14 +8,19 @@
  * SECURITY: X-Cloudscheduler header was removed — it's trivially spoofable
  * by any client and provides no real authentication.
  */
+const crypto = require('crypto');
 const env = require('../config/env');
+
+const sha256 = (value) => crypto.createHash('sha256').update(value).digest();
+/** Constant-time comparison (hashing first gives equal lengths) */
+const safeEqual = (a, b) => crypto.timingSafeEqual(sha256(a), sha256(b));
 
 function cronAuth(req, res, next) {
     // Method 1: Secret key in Authorization header
     const authHeader = req.headers['authorization'];
     if (authHeader && env.cronSecretKey) {
         const token = authHeader.replace('Bearer ', '');
-        if (token === env.cronSecretKey) {
+        if (safeEqual(token, env.cronSecretKey)) {
             console.log('[CronAuth] Authorized via secret key');
             return next();
         }

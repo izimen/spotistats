@@ -15,7 +15,7 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const env = require('../config/env');
 const { SCOPES_STRING } = require('../config/spotify');
-const { createPKCEState, extractVerifierFromState } = require('../services/pkceService');
+const { createPKCEState, verifyState, STATE_TTL_SECONDS } = require('../services/pkceService');
 const { exchangeCodeForTokens, getUserProfile } = require('../services/spotifyService');
 const { encrypt, decrypt } = require('../services/encryptionService');
 const tokenService = require('../services/tokenService');
@@ -36,6 +36,16 @@ const getCookieOptions = () => ({
     // Always Lax for OAuth flow to work without strict cross-site block
     sameSite: 'Lax',
     maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+});
+
+// The PKCE verifier lives only in this httpOnly cookie: it never appears in a URL, and a
+// callback opened in a browser that did not start the login (login CSRF) has no cookie.
+const VERIFIER_COOKIE = 'oauth_verifier';
+const verifierCookieOptions = () => ({
+    httpOnly: true,
+    secure: env.isProduction,
+    sameSite: 'Lax', // the callback is a top-level GET navigation from accounts.spotify.com
+    path: '/auth'
 });
 
 /**
@@ -73,7 +83,11 @@ function generateJWT(user, tokenFamily) {
  */
 async function login(req, res) {
     try {
-        const { state, codeChallenge } = createPKCEState();
+        const { state, codeChallenge, codeVerifier } = createPKCEState();
+        res.cookie(VERIFIER_COOKIE, codeVerifier, {
+            ...verifierCookieOptions(),
+            maxAge: STATE_TTL_SECONDS * 1000
+        });
 
         const params = new URLSearchParams({
             client_id: env.spotify.clientId,
@@ -100,6 +114,8 @@ async function login(req, res) {
 async function callback(req, res) {
     console.log('=== AUTH CALLBACK START ===');
     const { code, state, error } = req.query;
+    const codeVerifier = req.cookies?.[VERIFIER_COOKIE];
+    res.clearCookie(VERIFIER_COOKIE, verifierCookieOptions());
 
     if (error) {
         console.error('OAuth error:', error);
@@ -113,7 +129,7 @@ async function callback(req, res) {
     }
 
     try {
-        const codeVerifier = extractVerifierFromState(state);
+        verifyState(state, codeVerifier);
         const tokens = await exchangeCodeForTokens(code, codeVerifier);
 
         const profile = await getUserProfile(tokens.accessToken);
@@ -407,7 +423,13 @@ async function me(req, res) {
             displayName: user.displayName,
             avatarUrl: user.avatarUrl,
             country: user.country,
-            product: user.product
+            product: user.product,
+            // Collection health shown on the account page
+            collectionEnabled: user.collectionEnabled,
+            lastSyncAt: user.lastSyncAt,
+            lastGapDetectedAt: user.lastGapDetectedAt,
+            syncFailureCount: user.syncFailureCount,
+            createdAt: user.createdAt
         }
     });
 }
@@ -460,9 +482,11 @@ async function deleteAccount(req, res, next) {
  */
 async function exchange(req, res, next) {
     try {
-        const { code } = req.body;
+        const { code } = req.body || {};
 
-        if (!code) {
+        // Must be the exact string we issued. An object such as {"not": null} would reach
+        // Prisma as a filter and match somebody else's pending login.
+        if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code)) {
             return res.status(400).json({
                 error: 'MissingCode',
                 message: 'Authorization code is required'
@@ -470,7 +494,7 @@ async function exchange(req, res, next) {
         }
 
         // Look up user by auth code in DB (works across Cloud Run instances)
-        const user = await prisma.user.findFirst({
+        const user = await prisma.user.findUnique({
             where: { authCode: code }
         });
 
@@ -490,8 +514,17 @@ async function exchange(req, res, next) {
             });
         }
 
-        // Single-use: clear immediately
-        await prisma.user.update({ where: { id: user.id }, data: { authCode: null, authCodeExpiry: null } });
+        // Single-use: conditional update, so only one of two concurrent requests can claim it
+        const { count } = await prisma.user.updateMany({
+            where: { id: user.id, authCode: code },
+            data: { authCode: null, authCodeExpiry: null }
+        });
+        if (count !== 1) {
+            return res.status(401).json({
+                error: 'InvalidCode',
+                message: 'Authorization code is invalid or expired'
+            });
+        }
 
         // Generate JWT and set cookie
         const jwtToken = generateJWT(user, user.tokenFamily);

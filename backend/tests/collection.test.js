@@ -32,6 +32,7 @@ jest.mock('../src/utils/prismaClient', () => mockPrisma);
 const mockSpotify = {
     getRecentlyPlayed: jest.fn(),
     refreshAccessToken: jest.fn(),
+    describeError: (e) => jest.requireActual('../src/services/spotifyService').describeError(e),
 };
 jest.mock('../src/services/spotifyService', () => mockSpotify);
 
@@ -222,6 +223,35 @@ describe('cron sync', () => {
 
         expect(mockSpotify.getRecentlyPlayed).toHaveBeenCalledTimes(1);
         expect(r).toMatchObject({ quotaExceeded: true, failed: 1, skipped: 2 });
+    });
+
+    it('logs a usable reason when Spotify answers 5xx without a body', async () => {
+        mockPrisma.user.findMany.mockResolvedValue([{ id: 'user-0001' }]);
+        mockPrisma.user.findUnique.mockResolvedValue(valid);
+        mockSpotify.getRecentlyPlayed.mockRejectedValue(Object.assign(new Error(''), { statusCode: 502 }));
+
+        const r = await listeningHistoryService.collectForAllActiveUsers();
+
+        expect(r.details[0].reason).toBe('HTTP 502: Error');
+    });
+
+    it('alerts on a high failure rate only when at least 2 users failed', async () => {
+        const logged = [];
+        const spy = jest.spyOn(console, 'error').mockImplementation((m) => logged.push(String(m)));
+        mockPrisma.user.findMany.mockResolvedValue(['1', '2', '3'].map(n => ({ id: `user-000${n}` })));
+        mockPrisma.user.findUnique.mockResolvedValue(valid);
+        mockPrisma.streamingHistory.createMany.mockResolvedValue({ count: 0 });
+        const down = Object.assign(new Error('x'), { statusCode: 500 });
+        const ok = { body: { items: [] } };
+
+        mockSpotify.getRecentlyPlayed.mockReset().mockRejectedValueOnce(down).mockResolvedValue(ok);
+        await listeningHistoryService.collectForAllActiveUsers();
+        expect(logged.some(l => l.includes('HIGH FAILURE RATE'))).toBe(false);
+
+        mockSpotify.getRecentlyPlayed.mockReset().mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockResolvedValue(ok);
+        await listeningHistoryService.collectForAllActiveUsers();
+        expect(logged.some(l => l.includes('HIGH FAILURE RATE'))).toBe(true);
+        spy.mockRestore();
     });
 
     it('success updates lastSyncAt and resets the failure counter; endpoint answers 200', async () => {

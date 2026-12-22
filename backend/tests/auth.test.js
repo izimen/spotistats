@@ -313,24 +313,27 @@ describe('PKCE Service', () => {
 
             // State should be a valid JWT - use verify() to validate signature
             const decoded = jwt.verify(state, process.env.JWT_SECRET);
-            expect(decoded).toHaveProperty('verifier');
+            expect(decoded).toHaveProperty('challenge');
+            // the state travels in URLs, so the verifier must not be in it
+            expect(decoded).not.toHaveProperty('verifier');
         });
     });
 
-    describe('extractVerifierFromState', () => {
-        it('should extract verifier from valid state', () => {
-            const { state } = pkceService.createPKCEState();
-            const verifier = pkceService.extractVerifierFromState(state);
-
-            expect(verifier).toBeDefined();
-            expect(typeof verifier).toBe('string');
-            expect(verifier.length).toBe(43);
+    describe('verifyState', () => {
+        it('should accept the verifier the state was created with', () => {
+            const { state, codeVerifier } = pkceService.createPKCEState();
+            expect(() => pkceService.verifyState(state, codeVerifier)).not.toThrow();
         });
 
         it('should throw on invalid state', () => {
-            expect(() => {
-                pkceService.extractVerifierFromState('invalid_jwt');
-            }).toThrow('Invalid OAuth state');
+            expect(() => pkceService.verifyState('invalid_jwt', 'x')).toThrow('Invalid OAuth state');
+        });
+
+        it('should reject a state started in another browser (missing or different cookie)', () => {
+            const { state } = pkceService.createPKCEState();
+            const other = pkceService.createPKCEState();
+            expect(() => pkceService.verifyState(state, undefined)).toThrow('does not belong');
+            expect(() => pkceService.verifyState(state, other.codeVerifier)).toThrow('does not belong');
         });
     });
 });

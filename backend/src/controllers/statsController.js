@@ -420,8 +420,8 @@ async function getListeningHistory(req, res, next) {
         const userId = req.user.id;
 
         const options = {
-            limit: Math.min(parseInt(limit, 10) || 50, 100),
-            offset: parseInt(offset, 10) || 0,
+            limit: Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100),
+            offset: Math.min(Math.max(parseInt(offset, 10) || 0, 0), 10000000),
         };
 
         // API-003: Validate date params

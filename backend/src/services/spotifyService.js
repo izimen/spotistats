@@ -16,6 +16,13 @@ const CACHE_TTL = 24 * 60 * 60 * 1000;
 // Request timeout (5 seconds)
 const REQUEST_TIMEOUT = 5000;
 
+// Upper bound for one Web API call made through spotify-web-api-node
+const API_TIMEOUT = 15000;
+
+// Token requests are not idempotent (codes are single-use, refresh tokens rotate): retry only
+// 503, as before, and give Spotify longer so a rotated refresh token is not lost
+const TOKEN_REQUEST = { retryStatuses: [503], timeoutMs: 30000 };
+
 // Circuit breaker state (simple implementation)
 let circuitState = 'CLOSED'; // CLOSED, OPEN, HALF_OPEN
 let failureCount = 0;
@@ -76,8 +83,9 @@ function recordCircuitResult(success) {
         if (circuitState === 'HALF_OPEN') {
             console.log('[Spotify] Circuit breaker: HALF_OPEN -> CLOSED');
             circuitState = 'CLOSED';
-            failureCount = 0;
         }
+        // Only consecutive failures count: without this, 5 failures spread over weeks opened it
+        failureCount = 0;
     } else {
         failureCount++;
         lastFailureTime = Date.now();
@@ -114,10 +122,38 @@ async function waitForRateLimit() {
     }
 }
 
+const TRANSIENT_STATUSES = [500, 502, 503, 504];
+
+/**
+ * Reject when a Spotify call hangs (spotify-web-api-node sets no timeout of its own)
+ */
+function withTimeout(promise, ms) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+            const error = new Error(`Spotify did not answer within ${ms / 1000}s`);
+            error.code = 'ECONNABORTED';
+            reject(error);
+        }, ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Readable reason of a failed Spotify call. The library builds the message from the response
+ * body, so a 5xx without a JSON body gave an empty or "[object Object]" message.
+ */
+function describeError(error) {
+    const status = error?.statusCode || error?.response?.status;
+    const text = typeof error?.message === 'string' ? error.message.replace(/\s+/g, ' ').trim() : '';
+    const message = text && text !== '[object Object]' ? text : (error?.code || error?.name || 'unknown error');
+    return status ? `HTTP ${status}: ${message}` : message;
+}
+
 /**
  * Handle Spotify API response with rate limit detection, circuit breaker, and resilience
  */
-async function withRateLimitHandling(apiCall, maxRetries = 3) {
+async function withRateLimitHandling(apiCall, maxRetries = 3, { retryStatuses = TRANSIENT_STATUSES, timeoutMs = API_TIMEOUT } = {}) {
     // Check circuit breaker first
     if (!checkCircuitBreaker()) {
         throw new Error('Circuit breaker OPEN: Spotify API temporarily unavailable');
@@ -127,7 +163,7 @@ async function withRateLimitHandling(apiCall, maxRetries = 3) {
         // Outside try: a long block must surface as-is, not be re-handled as a fresh 429
         await waitForRateLimit();
         try {
-            const result = await apiCall();
+            const result = await withTimeout(apiCall(), timeoutMs);
             recordCircuitResult(true);
             return result;
         } catch (error) {
@@ -158,15 +194,15 @@ async function withRateLimitHandling(apiCall, maxRetries = 3) {
                 }
             }
 
-            if (status === 503 && attempt < maxRetries) {
+            if (retryStatuses.includes(status) && attempt < maxRetries) {
                 const backoff = getBackoffWithJitter(attempt);
-                console.warn(`Spotify 503: Service unavailable. Retrying in ${Math.round(backoff)}ms...`);
+                console.warn(`Spotify ${status}: transient error. Retrying in ${Math.round(backoff)}ms...`);
                 await sleep(backoff);
                 continue;
             }
 
             // Record failure for circuit breaker
-            if (status === 503 || status === 500 || error.code === 'ECONNABORTED') {
+            if (TRANSIENT_STATUSES.includes(status) || error.code === 'ECONNABORTED') {
                 recordCircuitResult(false);
             }
 
@@ -206,7 +242,7 @@ async function exchangeCodeForTokens(code, codeVerifier) {
             refreshToken: response.data.refresh_token,
             expiresIn: response.data.expires_in
         };
-    });
+    }, 3, TOKEN_REQUEST);
 }
 
 /**
@@ -224,7 +260,7 @@ async function refreshAccessToken(refreshToken) {
             refreshToken: response.body.refresh_token || refreshToken,
             expiresIn: response.body.expires_in
         };
-    });
+    }, 3, TOKEN_REQUEST);
 }
 
 /**
@@ -312,6 +348,15 @@ async function clearCache(userId) {
 }
 
 /**
+ * True when the cached list can serve the request: enough items, or all Spotify has
+ * (a user with 12 top artists would otherwise never hit the cache)
+ */
+function cacheCovers(cached, requestedLimit) {
+    if (!cached?.items?.length) return false;
+    return cached.items.length >= Math.min(requestedLimit, cached.total ?? requestedLimit);
+}
+
+/**
  * Get user's top artists with caching
  * Now always caches with limit=50 to avoid partial cache issues
  */
@@ -321,7 +366,7 @@ async function getTopArtists(accessToken, userId, options = {}) {
 
     // Check cache first - cache stores up to 50 items
     const cached = await getCachedTopItems(userId, 'artists', term);
-    if (cached && cached.items && cached.items.length >= requestedLimit) {
+    if (cacheCovers(cached, requestedLimit)) {
         console.log(`Cache HIT: top artists (${term}), returning ${requestedLimit} of ${cached.items.length} cached`);
         // Return sliced data
         return {
@@ -360,7 +405,7 @@ async function getTopTracks(accessToken, userId, options = {}) {
 
     // Check cache first - cache stores up to 50 items
     const cached = await getCachedTopItems(userId, 'tracks', term);
-    if (cached && cached.items && cached.items.length >= requestedLimit) {
+    if (cacheCovers(cached, requestedLimit)) {
         console.log(`Cache HIT: top tracks (${term}), returning ${requestedLimit} of ${cached.items.length} cached`);
         // Return sliced data
         return {
@@ -394,11 +439,13 @@ async function getTopTracks(accessToken, userId, options = {}) {
 async function getTopAlbums(accessToken, userId, options = {}) {
     const term = options.time_range || 'medium_term';
 
+    const limit = options.limit || 20;
+
     // Check cache first
     const cached = await getCachedTopItems(userId, 'albums', term);
     if (cached) {
         console.log(`Cache HIT: top albums (${term})`);
-        return { body: cached, fromCache: true };
+        return { body: { ...cached, items: (cached.items || []).slice(0, limit) }, fromCache: true };
     }
 
     // Get top tracks first
@@ -424,16 +471,16 @@ async function getTopAlbums(accessToken, userId, options = {}) {
     }
 
     // Sort by track count (albums with more top tracks first)
+    // (all of them are cached: caching a slice made limit=5 the maximum for the next 24h)
     const albums = Array.from(albumMap.values())
-        .sort((a, b) => b.trackCount - a.trackCount)
-        .slice(0, options.limit || 20);
+        .sort((a, b) => b.trackCount - a.trackCount);
 
     const result = { items: albums, total: albums.length };
 
     // Save to cache
     await setCachedTopItems(userId, 'albums', term, result);
 
-    return { body: result, fromCache: false };
+    return { body: { ...result, items: albums.slice(0, limit) }, fromCache: false };
 }
 
 // ============================================
@@ -554,5 +601,6 @@ module.exports = {
     getRecentlyPlayed,
     clearCache,
     withRateLimitHandling,
+    describeError,
     CACHE_TTL
 };
