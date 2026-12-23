@@ -5,7 +5,7 @@ import path from "path";
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   server: {
-    host: "localhost", // not reachable from the network (Vite 5 dev-server advisories)
+    host: "localhost", // not reachable from the network
     port: 8080,
     proxy: {
       '/auth': {
